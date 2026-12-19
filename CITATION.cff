@@ -6,8 +6,8 @@ type: software
 authors:
   - family-names: "Freitas"
     given-names: "Fulvio"
-url: "https://github.com/rbaray6969/eero-mcp"
-repository-code: "https://github.com/rbaray6969/eero-mcp"
+url: "https://github.com/rbaray6969/eero-mcp-rw"
+repository-code: "https://github.com/rbaray6969/eero-mcp-rw"
 license: MIT
 # Fork development version; upstream's release job rewrites `version` and `date-released`
 # (see .releaserc.json) in the original repository.

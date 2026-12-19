@@ -2,9 +2,10 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Fork notice.** This is `rbaray6969/eero-mcp`, a fork of
-> [fulviofreitas/eero-mcp](https://github.com/fulviofreitas/eero-mcp) (v0.2.2) that adds an
-> **opt-in write surface**: 12 gated write tools (reboots, LED, location label, SQM, guest
+> **Provenance.** This is the read/write edition of
+> [fulviofreitas/eero-mcp](https://github.com/fulviofreitas/eero-mcp) (v0.2.2), maintained as
+> the standalone repository `rbaray6969/eero-mcp-rw` (mirror fork: `rbaray6969/eero-mcp`). It
+> adds an **opt-in write surface**: 12 gated write tools (reboots, LED, location label, SQM, guest
 > network, device block/unblock, temporary default-channel pin, speed test) plus one new read,
 > `get_radio_settings` (the current channel and power per radio). The default build stays
 > read-only, exactly like upstream; writes are registered only when `EERO_MCP_ALLOW_WRITES=1`.

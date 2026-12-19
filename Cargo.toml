@@ -1,12 +1,11 @@
 [package]
 name = "eero-mcp"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
-description = "MCP server for the eero mesh Wi-Fi cloud API (read-only network tools, native login), built on rusteero"
+description = "MCP server for the eero mesh Wi-Fi cloud API (read-only by default, gated read/write tools, native login), built on rusteero"
 license = "MIT"
-repository = "https://github.com/fulviofreitas/eero-mcp"
-homepage = "https://github.com/fulviofreitas/eero-mcp"
+repository = "https://github.com/rbaray6969/eero-mcp"
 readme = "README.md"
 keywords = ["eero", "mcp", "wifi", "mesh", "model-context-protocol"]
 categories = ["command-line-utilities", "network-programming"]
@@ -30,6 +29,9 @@ keyring = ["rusteero/keyring", "dep:keyring"]
 # From crates.io, 3.0.3 or later (the release this tree is tested with).
 # Default features off: `keyring` above re-enables its own.
 rusteero = { version = "3.0.3", default-features = false }
+# Only for reqwest::Method in the fork's two extra route constants (radio_settings, node_setup);
+# the same version rusteero uses, so cargo unifies it. No features: Method needs none.
+reqwest = { version = "0.13", default-features = false }
 # The dependency must be named `rmcp`: its macros refer to the crate by that name.
 rmcp = { version = "3.9", features = ["server", "macros", "schemars", "transport-io", "elicitation"] }
 # Same version as rusteero's, so cargo unifies it. Used only for the raw, read-only entry reads

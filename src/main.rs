@@ -194,7 +194,15 @@ async fn start() -> anyhow::Result<RunningService<RoleServer, EeroMcp>> {
         Arc::clone(&chain),
     );
     let resolver = Resolver::new(chain);
-    let server = EeroMcp::new(client, resolver).with_login(login);
+    let server = EeroMcp::new(client, resolver)
+        .with_login(login)
+        .with_writes(settings.writes_enabled);
+    if settings.writes_enabled {
+        tracing::warn!(
+            "EERO_MCP_ALLOW_WRITES=1: the write tools are registered; every write needs \
+             confirm=true and is sent exactly once"
+        );
+    }
 
     server
         .serve(stdio())

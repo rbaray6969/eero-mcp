@@ -55,6 +55,10 @@ pub enum ErrorCode {
     LoginCancelled,
     /// The login failed.
     LoginFailed,
+    /// A write tool was called on a server whose writes are not enabled.
+    WritesDisabled,
+    /// A write tool was called without the explicit `confirm: true` authorization.
+    ConfirmationRequired,
 }
 
 impl ErrorCode {
@@ -77,6 +81,8 @@ impl ErrorCode {
             Self::LoginRequiresTerminal => "login_requires_terminal",
             Self::LoginCancelled => "login_cancelled",
             Self::LoginFailed => "login_failed",
+            Self::WritesDisabled => "writes_disabled",
+            Self::ConfirmationRequired => "confirmation_required",
         }
     }
 }
@@ -164,6 +170,28 @@ impl ToolError {
     /// A `timeout` error with fixed text.
     pub fn timeout() -> Self {
         Self::new(ErrorCode::Timeout, TIMEOUT)
+    }
+
+    /// A `writes_disabled` error: the server is read-only unless `EERO_MCP_ALLOW_WRITES=1`.
+    /// Nothing was sent.
+    pub fn writes_disabled() -> Self {
+        Self::new(
+            ErrorCode::WritesDisabled,
+            "this server is read-only: write tools are registered only when \
+             EERO_MCP_ALLOW_WRITES=1; nothing was sent",
+        )
+    }
+
+    /// A `confirmation_required` error: a write tool needs an explicit `confirm: true`. Nothing
+    /// was sent.
+    pub fn confirmation_required() -> Self {
+        let mut error = Self::new(
+            ErrorCode::ConfirmationRequired,
+            "this tool changes the network: pass confirm=true to authorize the write; \
+             nothing was sent",
+        );
+        error.field = Some("confirm".to_owned());
+        error
     }
 
     /// The `{"error": {...}}` object.

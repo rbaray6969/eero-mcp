@@ -1,11 +1,13 @@
 //! The published tool surface, checked generically over *every* registered tool, so a tool added
 //! by any group is held to the same rules without touching this file: a title, a description, an
 //! `outputSchema`, and portable input schemas (object root, no unknown fields, no type arrays, no
-//! `default` keyword, every property described). The 40 read tools are annotated read-only; the
-//! `login` tool (41, from 0.2.0) has its own annotations. Plus the server info.
+//! `default` keyword, every property described). The 41 read tools are annotated read-only; the
+//! `login` tool (42, from 0.2.0) has its own annotations. Plus the server info.
 //!
-//! The registered tools must be exactly the 41-tool catalogue below: no stray, no duplicate and no
-//! missing tool.
+//! The registered tools must be exactly the 42-tool catalogue below in the default (read-only)
+//! mode: no stray, no duplicate and no missing tool. With `EERO_MCP_ALLOW_WRITES=1` the 12 write
+//! tools join them (54 total); their own catalogue, annotations and confirm gate are checked at
+//! the end of this file.
 
 mod common;
 
@@ -14,11 +16,11 @@ use rmcp::model::{CallToolRequestParams, ErrorCode, ProtocolVersion, Tool};
 use rmcp::{ServiceError, object};
 use serde_json::{Map, Value, json};
 
-/// The tool that signs in: the only one that is not read-only.
+/// The tool that signs in: the only one that is not read-only in the default mode.
 const LOGIN: &str = "login";
 
-/// The 40 read tools, by number.
-const READ_CATALOGUE: [&str; 40] = [
+/// The 41 read tools, by number (40 upstream + the fork's `get_radio_settings`).
+const READ_CATALOGUE: [&str; 41] = [
     "get_account",
     "list_networks",
     "get_network",
@@ -59,6 +61,7 @@ const READ_CATALOGUE: [&str; 40] = [
     "get_insights",
     "get_devices_insights",
     "get_device_insights",
+    "get_radio_settings",
 ];
 
 /// The eight tools backed by rusteero's cached getters: the only ones that take `refresh`.
@@ -73,7 +76,7 @@ const CACHED: [&str; 8] = [
     "get_profile",
 ];
 
-/// All 41 tool names: the 40 read tools and `login`.
+/// All 42 default-mode tool names: the 41 read tools and `login`.
 fn catalogue() -> Vec<&'static str> {
     let mut names = READ_CATALOGUE.to_vec();
     names.push(LOGIN);
@@ -149,9 +152,9 @@ async fn the_registered_tools_are_exactly_the_catalogue() -> anyhow::Result<()> 
     expected.sort_unstable();
     assert_eq!(
         names, expected,
-        "the registered tools are exactly the 41 catalogue tools"
+        "the registered tools are exactly the 42 catalogue tools"
     );
-    assert_eq!(names.len(), 41);
+    assert_eq!(names.len(), 42);
     Ok(())
 }
 
@@ -161,8 +164,8 @@ async fn every_read_tool_is_annotated_read_only_and_every_tool_has_a_title_and_a
     let (_h, tools) = tools().await?;
     assert_eq!(
         tools.iter().filter(|tool| tool.name != LOGIN).count(),
-        40,
-        "40 read tools"
+        41,
+        "41 read tools"
     );
     for tool in &tools {
         let name = &tool.name;
@@ -629,5 +632,154 @@ async fn server_info_is_eero_mcp_with_instructions_and_only_the_tools_capability
 
     // rmcp's default client asks for the newest version and ends on the newest with a handshake.
     assert_eq!(info.protocol_version, ProtocolVersion::V_2025_11_25);
+    Ok(())
+}
+
+// ===================== writes mode (fork addition) =====================
+
+/// The 12 write tools and whether each is annotated destructive.
+const WRITE_CATALOGUE: [(&str, bool); 12] = [
+    ("reboot_eero", true),
+    ("reboot_network", true),
+    ("set_eero_led", false),
+    ("set_eero_led_brightness", false),
+    ("set_eero_location", false),
+    ("set_sqm", false),
+    ("set_guest_network", false),
+    ("set_guest_password", true),
+    ("block_device", true),
+    ("unblock_device", false),
+    ("pin_default_channel", true),
+    ("run_speed_test", false),
+];
+
+async fn writes_tools() -> anyhow::Result<(Harness, Vec<Tool>)> {
+    let h = Harness::start_writes().await?;
+    let tools = h.client.list_all_tools().await?;
+    Ok((h, tools))
+}
+
+#[tokio::test]
+async fn writes_mode_registers_exactly_the_default_catalogue_plus_the_writes() -> anyhow::Result<()>
+{
+    let (_h, tools) = writes_tools().await?;
+    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "tools are listed sorted by name");
+    let mut expected = catalogue();
+    expected.extend(WRITE_CATALOGUE.iter().map(|(name, _)| *name));
+    expected.sort_unstable();
+    assert_eq!(names, expected, "42 default tools + 12 writes");
+    assert_eq!(names.len(), 54);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_write_tool_is_annotated_not_read_only_and_requires_confirm() -> anyhow::Result<()> {
+    let (_h, tools) = writes_tools().await?;
+    for (name, destructive) in WRITE_CATALOGUE {
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .unwrap_or_else(|| panic!("{name} is registered"));
+        let annotations = tool.annotations.as_ref().expect("annotations");
+        assert_eq!(annotations.read_only_hint, Some(false), "{name}");
+        assert_eq!(annotations.destructive_hint, Some(destructive), "{name}");
+        assert_eq!(annotations.idempotent_hint, Some(false), "{name}");
+        assert_eq!(annotations.open_world_hint, Some(true), "{name}");
+
+        let description = tool.description.as_deref().unwrap_or_default();
+        assert!(
+            description.contains("confirm=true"),
+            "{name}: {description}"
+        );
+        assert!(description.contains("never retry"), "{name}: {description}");
+        assert!(!description.contains('`'), "{name}: no backticks");
+
+        // confirm is a required boolean input; the schema says what it authorizes.
+        let input = schema_value(&tool.input_schema);
+        let confirm = &input["properties"]["confirm"];
+        assert_eq!(confirm["type"], "boolean", "{name}");
+        assert!(
+            confirm["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("authorization")),
+            "{name}: confirm is described"
+        );
+        let required = input["required"].as_array().expect("required array");
+        assert!(
+            required.iter().any(|field| field == "confirm"),
+            "{name}: confirm is required"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_write_input_schema_is_a_portable_closed_object() -> anyhow::Result<()> {
+    let (_h, tools) = writes_tools().await?;
+    for tool in &tools {
+        let name = tool.name.to_string();
+        let input = schema_value(&tool.input_schema);
+        assert_eq!(input["type"], "object", "{name}: root is an object");
+        assert_eq!(input["additionalProperties"], false, "{name}");
+        walk(&format!("{name}:input"), &input, &mut |path, schema| {
+            assert!(!schema.contains_key("default"), "{path}: default keyword");
+            assert!(!schema.contains_key("format"), "{path}: format keyword");
+            assert!(
+                !schema.get("type").is_some_and(Value::is_array),
+                "{path}: type array"
+            );
+            if let Some(Value::Object(properties)) = schema.get("properties") {
+                for (property, definition) in properties {
+                    assert!(
+                        definition.get("type").is_some_and(Value::is_string),
+                        "{path}: property {property} publishes one string type"
+                    );
+                    let description = definition
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    assert!(
+                        description.len() >= 10,
+                        "{path}: property {property} described"
+                    );
+                }
+            }
+        });
+        // The shared output object, same as every read tool's.
+        let output = schema_value(tool.output_schema.as_ref().expect("outputSchema"));
+        assert_eq!(output["required"], json!(["data"]), "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn writes_mode_server_info_says_read_write_and_repeats_the_safety_rules() -> anyhow::Result<()>
+{
+    let h = Harness::start_writes().await?;
+    let info = h.client.peer_info().expect("server info after initialize");
+    let server = info.server_info.as_ref().expect("serverInfo");
+    assert_eq!(server.name, "eero-mcp");
+    assert_eq!(
+        server.title.as_deref(),
+        Some("eero (read/write network tools)")
+    );
+    let instructions = info.instructions.as_deref().expect("instructions");
+    for needle in [
+        "EERO_MCP_ALLOW_WRITES=1",
+        "confirm=true",
+        "confirmation_required",
+        "never retried",
+        "never call a write tool in a loop",
+        "Ask the user before setting confirm=true",
+        "no tool to set an arbitrary channel",
+    ] {
+        assert!(
+            instructions.contains(needle),
+            "instructions mention {needle}"
+        );
+    }
     Ok(())
 }

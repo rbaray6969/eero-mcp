@@ -1,13 +1,23 @@
-# eero-mcp
+# eero-mcp (read/write fork)
 
-[![CI](https://github.com/fulviofreitas/eero-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/fulviofreitas/eero-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> **Fork notice.** This is `rbaray6969/eero-mcp`, a fork of
+> [fulviofreitas/eero-mcp](https://github.com/fulviofreitas/eero-mcp) (v0.2.2) that adds an
+> **opt-in write surface**: 12 gated write tools (reboots, LED, location label, SQM, guest
+> network, device block/unblock, temporary default-channel pin, speed test) plus one new read,
+> `get_radio_settings` (the current channel and power per radio). The default build stays
+> read-only, exactly like upstream; writes are registered only when `EERO_MCP_ALLOW_WRITES=1`.
+> See [Write tools](#write-tools-fork-addition) for the safety model. All credit for the
+> original server, the tool catalogue and the login flow goes to the upstream author; this
+> fork keeps the MIT license and the NOTICE file.
 
 A [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for the eero (Amazon) mesh
 Wi-Fi cloud API. It lets an MCP host such as Claude Code, Claude Desktop or Cursor answer questions
 about your own network: the account, networks, eero nodes, connected devices, household profiles,
 health and diagnostics, network configuration, data usage and security insights. The network tools
-are read-only. eero-mcp also signs you in by itself, from a terminal (`eero-mcp login`) or from the
+are read-only by default; with `EERO_MCP_ALLOW_WRITES=1` the fork's gated write tools join them.
+eero-mcp also signs you in by itself, from a terminal (`eero-mcp login`) or from the
 chat (the `login` tool), so you do not need another tool to get a session. The host starts
 `eero-mcp` as a child process and talks to it over stdio; there is no daemon and no network
 listener.
@@ -18,9 +28,12 @@ listener.
 
 ## Features
 
-- **Read-only network tools.** 40 tools, all of them reads. There is no tool that changes a
-  setting, reboots, blocks, pauses or runs a test. The agent can see the network; it cannot change
-  it. The one other tool, `login`, signs you in (see [Logging in](#logging-in)).
+- **Read-only by default.** 41 read tools (upstream's 40 plus this fork's `get_radio_settings`).
+  Without `EERO_MCP_ALLOW_WRITES=1` there is no tool that changes a setting, reboots, blocks,
+  pauses or runs a test. The one other tool, `login`, signs you in (see [Logging in](#logging-in)).
+- **Opt-in write tools (fork).** With `EERO_MCP_ALLOW_WRITES=1`, 12 write tools are registered.
+  Every write requires an explicit `confirm: true`, is sent exactly once, is never retried, and
+  is audit-logged on stderr. See [Write tools](#write-tools-fork-addition).
 - **Its own login.** `eero-mcp login`, `logout` and `status` in a terminal, and a `login` tool for
   hosts that can show forms. The session is kept in eero-mcp's own store (the OS keyring, with its
   own file as the fallback), never in anyone else's.
@@ -450,6 +463,87 @@ below), plus `invalid_argument` (field `identifier`), `rate_limited`, `network_e
 `identifier` accepts a JSON string only: a phone number sent as a number would lose its leading plus
 sign or zeros and could start a login for someone else's number. The tool is never called against
 the real API by the tests, and a real call makes eero send you a message.
+
+## Write tools (fork addition)
+
+This fork adds 12 write tools and one read. **They are registered only when the server starts
+with `EERO_MCP_ALLOW_WRITES=1`** (any other set value is a startup error; unset keeps the
+server read-only, exactly like upstream). `eero-mcp status` prints which mode is configured.
+
+Example MCP client configuration (Claude Desktop style):
+
+```json
+{
+  "mcpServers": {
+    "eero": {
+      "command": "/path/to/eero-mcp",
+      "env": { "EERO_MCP_ALLOW_WRITES": "1" }
+    }
+  }
+}
+```
+
+### The safety model
+
+- **Explicit confirmation.** Every write tool has a required `confirm` boolean. Without
+  `confirm: true` the call fails with `confirmation_required` and *nothing is sent*. The tool
+  schemas and the server instructions tell the agent to ask you first and never set it on its
+  own initiative.
+- **Exactly once, never retried.** Writes go through a dedicated call path: one request, no
+  transport retry, no credential re-read retry (a retry could apply a change twice). On any
+  error the tool reports it and stops. The read tools keep upstream's retry behaviour.
+- **Audit log.** Every write attempt and outcome is logged on stderr (`eero write: ...`) with
+  the tool name and network id — never a token, password or request URL.
+- **Validation before the wire.** Ids, ranges and lengths are checked before any request,
+  exactly like the read tools. `set_sqm` reads the current state first and skips the write
+  when it already matches.
+- **Pinned surface.** A source-scanning test (`tests/write_surface_guard.rs`, the fork's
+  replacement for upstream's read-only guard) fails the build if a write method is named
+  outside the writes module, if the raw transport is reached outside its three pinned files,
+  or if a dangerous unexposed write (network password, DNS, firmware apply, ...) appears
+  anywhere. The runtime gate, the confirm requirement and the exact wire shape of every write
+  are pinned by `tests/tools_writes.rs` and `tests/schema.rs`.
+- **Destructive hints.** Reboots, the guest-password change, device blocking and the channel
+  pin carry `destructiveHint: true` so MCP hosts can warn before calling them.
+
+### The write catalogue
+
+| Tool | What it does | Destructive |
+|---|---|---|
+| `reboot_eero` | Restart one node (its clients drop or roam) | yes |
+| `reboot_network` | Restart every node; the whole network is offline for minutes | yes |
+| `set_eero_led` | Turn a node's status LED on/off | no |
+| `set_eero_led_brightness` | Set a node's LED brightness (0–100) | no |
+| `set_eero_location` | Rename a node's location label | no |
+| `set_sqm` | Enable/disable Smart Queue Management (read-compare-skip) | no |
+| `set_guest_network` | Turn the guest network on/off, optionally rename it | no |
+| `set_guest_password` | Change the guest Wi-Fi password (guests reconnect) | yes |
+| `block_device` | Block a device by MAC address | yes |
+| `unblock_device` | Remove a device from the block list | no |
+| `pin_default_channel` | Move the mesh to its default channel for 1–120 minutes | yes |
+| `run_speed_test` | Start a WAN speed test (read results with `list_speed_tests`) | no |
+
+Plus one new read, registered in **both** modes:
+
+| Tool | What it does |
+|---|---|
+| `get_radio_settings` | The current Wi-Fi channel and transmit power per radio, per node (`GET networks/{id}/radio_settings`, the app's Wireless settings report) |
+
+### About Wi-Fi channels
+
+eero selects channels automatically (ACS) and its cloud API has **no write that sets an
+arbitrary channel** — this fork cannot add one that does not exist. The channel levers it
+exposes are the ones the app itself uses:
+
+- `get_radio_settings` shows what every radio is sitting on right now;
+  `get_channel_utilization` and `get_network_scan` (upstream reads) show congestion and
+  neighbours.
+- `pin_default_channel` is the app's "Use the default wifi channel" setup tool
+  (`POST networks/{id}/node_setup`): it moves the whole mesh to its default channel for up to
+  two hours so a new node can join, then automatic selection resumes. It is a temporary pin
+  to the *default* channel, not a channel picker, and it is unverified against a live network.
+- `reboot_eero` / `reboot_network` restart automatic channel selection; a reboot is the
+  closest thing to "re-roll the channels". Never loop them.
 
 ## Behaviour notes
 

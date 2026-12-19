@@ -1,4 +1,4 @@
-//! The eight tool groups, each its own rmcp tool router, merged into the server's router. The
+//! The tool groups, each its own rmcp tool router, merged into the server's router. The
 //! merged router lists tools sorted by name.
 //!
 //! | Module | Tools |
@@ -10,7 +10,9 @@
 //! | [`health`] | 19 to 25 |
 //! | [`network_config`] | 26 to 32 |
 //! | [`usage`] | 33 to 40 |
-//! | [`login`] | 41 (not read-only: signs in through MCP elicitation) |
+//! | [`radio`] | 41 (fork addition: the radio-settings read, always registered) |
+//! | [`login`] | 42 (not read-only: signs in through MCP elicitation) |
+//! | [`writes`] | 43 to 54 (fork addition: registered only with `EERO_MCP_ALLOW_WRITES=1`) |
 //!
 //! Adding a tool touches only its group module: write the handler inside that module's
 //! `#[tool_router]` impl block, following [`account`].
@@ -82,13 +84,17 @@ pub mod health;
 pub mod login;
 pub mod network_config;
 pub mod profiles;
+pub mod radio;
 pub mod usage;
+pub mod writes;
 
-/// All eight group routers merged into one.
+/// All group routers merged into one. The [`radio`] read group is always registered; the
+/// [`writes`] group only when `writes_enabled` (production: `EERO_MCP_ALLOW_WRITES=1`), so a
+/// default server lists no write tool at all.
 ///
 /// Descriptions come from wrapped doc comments, whose line breaks schemars keeps; they are joined
 /// here, once, for every tool and every schema.
-pub(crate) fn router() -> ToolRouter<EeroMcp> {
+pub(crate) fn router(writes_enabled: bool) -> ToolRouter<EeroMcp> {
     let mut router = EeroMcp::account_router()
         + EeroMcp::eeros_router()
         + EeroMcp::devices_router()
@@ -96,7 +102,11 @@ pub(crate) fn router() -> ToolRouter<EeroMcp> {
         + EeroMcp::health_router()
         + EeroMcp::network_config_router()
         + EeroMcp::usage_router()
+        + EeroMcp::radio_router()
         + EeroMcp::login_router();
+    if writes_enabled {
+        router += EeroMcp::writes_router();
+    }
     for route in router.map.values_mut() {
         tidy(&mut route.attr);
     }

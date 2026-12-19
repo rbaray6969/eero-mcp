@@ -454,6 +454,14 @@ fn print_logout_report(report: &LogoutReport, file: Option<&std::path::Path>) {
 
 /// The status subcommand: which credential the server would use, and whether eero accepts it.
 pub async fn run_status_command(settings: &Settings, chain: &Arc<CredentialChain>) -> u8 {
+    println!(
+        "write tools: {}",
+        if settings.writes_enabled {
+            "enabled (EERO_MCP_ALLOW_WRITES=1)"
+        } else {
+            "disabled (read-only; set EERO_MCP_ALLOW_WRITES=1 to enable)"
+        }
+    );
     let resolved = match resolve_at_startup_resolved(Arc::clone(chain)).await {
         Ok(resolved) => resolved,
         Err(error) => {

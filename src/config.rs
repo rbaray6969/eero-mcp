@@ -44,9 +44,12 @@ pub const CONFIG_DIR_VAR: &str = "EERO_MCP_CONFIG_DIR";
 pub const XDG_CONFIG_HOME_VAR: &str = "XDG_CONFIG_HOME";
 /// Set to `1` to skip both keyring entries (no read, no write) in keyring builds.
 pub const NO_KEYRING_VAR: &str = "EERO_MCP_NO_KEYRING";
+/// Set to `1` to register the write tools (fork feature). Any other set value is a configuration
+/// error; unset means the server stays read-only, exactly like upstream.
+pub const ALLOW_WRITES_VAR: &str = "EERO_MCP_ALLOW_WRITES";
 
 /// Every variable this crate reads. [`EnvMap::from_process`] copies only these.
-pub const VARS: [&str; 9] = [
+pub const VARS: [&str; 10] = [
     TOKEN_VAR,
     SESSION_FILE_VAR,
     EEROCTL_CONFIG_DIR_VAR,
@@ -56,6 +59,7 @@ pub const VARS: [&str; 9] = [
     CONFIG_DIR_VAR,
     XDG_CONFIG_HOME_VAR,
     NO_KEYRING_VAR,
+    ALLOW_WRITES_VAR,
 ];
 
 /// The keyring service of eero-mcp's own entry. Never the shared `eero-api` service.
@@ -142,6 +146,8 @@ pub enum ConfigError {
     InvalidConfigDir,
     /// `EERO_MCP_NO_KEYRING` is set to anything other than `1`.
     InvalidNoKeyring,
+    /// `EERO_MCP_ALLOW_WRITES` is set to anything other than `1`.
+    InvalidAllowWrites,
 }
 
 impl fmt::Display for ConfigError {
@@ -160,6 +166,10 @@ impl fmt::Display for ConfigError {
                 "EERO_MCP_CONFIG_DIR is set but invalid: it must be a non-empty absolute path"
             }
             Self::InvalidNoKeyring => "EERO_MCP_NO_KEYRING is set but invalid: the only value is 1",
+            Self::InvalidAllowWrites => {
+                "EERO_MCP_ALLOW_WRITES is set but invalid: the only value is 1 (unset keeps the \
+                 server read-only)"
+            }
         })
     }
 }
@@ -183,6 +193,9 @@ pub struct Settings {
     /// Whether the OS keyring may be used (`EERO_MCP_NO_KEYRING` is not 1). Meaningful in builds
     /// with the `keyring` feature only; headless builds never touch a keyring.
     pub keyring_enabled: bool,
+    /// Whether the write tools are registered (`EERO_MCP_ALLOW_WRITES` is 1). False by default:
+    /// the server is then read-only, exactly like upstream.
+    pub writes_enabled: bool,
 }
 
 impl Settings {
@@ -228,6 +241,12 @@ impl Settings {
             Some(_) => return Err(ConfigError::InvalidNoKeyring),
         };
 
+        let writes_enabled = match env.get(ALLOW_WRITES_VAR) {
+            None => false,
+            Some(value) if value == "1" => true,
+            Some(_) => return Err(ConfigError::InvalidAllowWrites),
+        };
+
         Ok(Self {
             session_token,
             session_file,
@@ -235,6 +254,7 @@ impl Settings {
             api_base_url,
             own_file: own_dir(env, windows)?.map(|dir| dir.join(OWN_FILE_NAME)),
             keyring_enabled,
+            writes_enabled,
         })
     }
 }
@@ -672,6 +692,23 @@ mod tests {
             assert_eq!(
                 settings(&[(NO_KEYRING_VAR, bad)]).expect_err("must fail"),
                 ConfigError::InvalidNoKeyring,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_writes_switch_accepts_only_one_and_defaults_off() {
+        assert!(!settings(&[]).expect("valid").writes_enabled);
+        assert!(
+            settings(&[(ALLOW_WRITES_VAR, "1")])
+                .expect("valid")
+                .writes_enabled
+        );
+        for bad in ["", "0", "true", "yes", "11", " 1"] {
+            assert_eq!(
+                settings(&[(ALLOW_WRITES_VAR, bad)]).expect_err("must fail"),
+                ConfigError::InvalidAllowWrites,
                 "{bad:?}"
             );
         }

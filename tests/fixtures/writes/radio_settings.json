@@ -1,0 +1,13 @@
+{
+  "meta": { "code": 200, "server_time": "2026-01-01T00:00:35Z" },
+  "data": [
+    {
+      "eero": "/2.2/eeros/eero-0001",
+      "location": "Living Room",
+      "radios": [
+        { "band": "2.4GHz", "channel": 1, "control_channel": 1, "bandwidth": "20MHz", "power": 20 },
+        { "band": "5GHz", "channel": 36, "control_channel": 36, "bandwidth": "80MHz", "power": 23 }
+      ]
+    }
+  ]
+}

@@ -161,6 +161,35 @@ pub async fn mock_cloud() -> MockServer {
     mock
 }
 
+/// A write-verb mock builder for `route` that requires both credentials and no query string:
+/// the base for the exact write mocks the write tests mount above the tripwire.
+#[must_use]
+pub fn authed_write(verb: &str, route: &str) -> MockBuilder {
+    Mock::given(method(verb))
+        .and(path(route))
+        .and(user_token_header())
+        .and(session_cookie())
+        .and(ExactQuery::new(&[]))
+}
+
+/// Mounts `builder` (an exact write matcher chain) answering `response`, expecting exactly
+/// `times` requests, above the write tripwire (same priority as the login mocks). Only the
+/// exact request a write test mounts gets through; every other write still fails the test.
+pub async fn mount_write(
+    mock: &MockServer,
+    builder: MockBuilder,
+    response: ResponseTemplate,
+    times: u64,
+) {
+    builder
+        .respond_with(response)
+        .with_priority(1)
+        .up_to_n_times(times)
+        .expect(times)
+        .mount(mock)
+        .await;
+}
+
 /// The eero-mcp server over a Client built exactly as production builds it, pointed at `origin`.
 pub async fn build_server(
     origin: &str,
@@ -419,9 +448,29 @@ impl Harness {
         token: Option<&str>,
         resolver: Resolver,
     ) -> anyhow::Result<Self> {
+        Self::start_at_mode(origin, token, resolver, false).await
+    }
+
+    /// As [`Harness::start`], with the write tools registered: what production builds when
+    /// `EERO_MCP_ALLOW_WRITES=1`. The write tripwire stays mounted, so a write test must mount
+    /// its exact write mock above it (see [`mount_write`]); any unexpected write still fails
+    /// the test.
+    pub async fn start_writes() -> anyhow::Result<Self> {
+        Self::start_at_mode(None, Some(TEST_TOKEN), Resolver::fixed(None), true).await
+    }
+
+    /// The general constructor with the mode made explicit.
+    async fn start_at_mode(
+        origin: Option<&str>,
+        token: Option<&str>,
+        resolver: Resolver,
+        writes: bool,
+    ) -> anyhow::Result<Self> {
         let mock = mock_cloud().await;
         let origin = origin.map_or_else(|| mock.uri(), str::to_owned);
-        let server = build_server(&origin, token, resolver).await?;
+        let server = build_server(&origin, token, resolver)
+            .await?
+            .with_writes(writes);
 
         let (server_io, client_io) = tokio::io::duplex(1 << 20);
         tokio::spawn(async move {

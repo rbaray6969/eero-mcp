@@ -1,15 +1,15 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "eero-mcp"
-abstract: "Model Context Protocol (MCP) server for the eero (Amazon) mesh Wi-Fi cloud API, with read-only network tools and a native login, built on the rusteero Rust client."
+abstract: "Model Context Protocol (MCP) server for the eero (Amazon) mesh Wi-Fi cloud API, with read-only network tools and a native login, built on the rusteero Rust client. This fork (rbaray6969/eero-mcp) adds an opt-in, confirmation-gated write surface; the original author is credited below."
 type: software
 authors:
   - family-names: "Freitas"
     given-names: "Fulvio"
-url: "https://github.com/fulviofreitas/eero-mcp"
-repository-code: "https://github.com/fulviofreitas/eero-mcp"
+url: "https://github.com/rbaray6969/eero-mcp"
+repository-code: "https://github.com/rbaray6969/eero-mcp"
 license: MIT
-# Unreleased: no release tag exists yet. The release job rewrites `version` and `date-released`
-# (see .releaserc.json), so both values describe the development version until the first release.
-version: "0.2.2"
-date-released: "2026-11-24"
+# Fork development version; upstream's release job rewrites `version` and `date-released`
+# (see .releaserc.json) in the original repository.
+version: "0.3.0"
+date-released: "2026-12-19"
